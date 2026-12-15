@@ -210,6 +210,41 @@ async function fetchData(addonInstance) {
     }
   }
 
+  // Optional channel trimming by category name (env KEEP_CATEGORIES / EXCLUDE_CATEGORIES,
+  // comma-separated whole-word, case-insensitive). Unset = keep everything.
+  const parseList = (v) =>
+    (v || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const keepList = parseList(process.env.KEEP_CATEGORIES);
+  const dropList = parseList(process.env.EXCLUDE_CATEGORIES);
+  if (keepList.length || dropList.length) {
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const toRe = (list) =>
+      list.length
+        ? new RegExp("(^|[^a-z0-9])(" + list.map(esc).join("|") + ")([^a-z0-9]|$)", "i")
+        : null;
+    const keepRe = toRe(keepList);
+    const dropRe = toRe(dropList);
+    const before = addonInstance.channels.length;
+    const allCats = new Set();
+    const keptCats = new Set();
+    addonInstance.channels = addonInstance.channels.filter((c) => {
+      const cat = String(c.category || "");
+      allCats.add(cat);
+      if (dropRe && dropRe.test(cat)) return false;
+      if (keepRe && !keepRe.test(cat)) return false;
+      keptCats.add(cat);
+      return true;
+    });
+    console.log(
+      `[FILTER] channels ${before} -> ${addonInstance.channels.length}; categories ${allCats.size} -> ${keptCats.size}`,
+    );
+    console.log("[FILTER] kept categories:", [...keptCats].join(" ; ").slice(0, 3000));
+    console.log(
+      "[FILTER] dropped categories:",
+      [...allCats].filter((x) => !keptCats.has(x)).join(" ; ").slice(0, 3000),
+    );
+  }
+
   // EPG handling:
   if (config.enableEpg) {
     const customEpgUrl =
