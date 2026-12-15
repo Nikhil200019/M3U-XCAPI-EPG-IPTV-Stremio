@@ -28,6 +28,8 @@ const ADDON_NAME = "M3U/EPG TV Addon";
 const ADDON_ID = "org.stremio.m3u-epg-addon";
 
 const DEBUG_ENV = (process.env.DEBUG_MODE || '').toLowerCase() === 'true';
+// Live-TV-only mode (default ON). Set LIVE_ONLY=false in env to bring VOD/series back.
+const LIVE_ONLY = (process.env.LIVE_ONLY || 'true').toLowerCase() !== 'false';
 function makeLogger(cfgDebug) {
     const enabled = !!cfgDebug || DEBUG_ENV;
     return {
@@ -86,6 +88,7 @@ class M3UEPGAddon {
             config.provider = config.useXtream ? 'xtream' : 'direct';
         }
         this.providerName = config.provider === 'xtream' ? 'xtream' : 'direct';
+        this.liveOnly = LIVE_ONLY; // providers should skip VOD/series fetches when true
         this.config = config;
         this.manifestRef = manifestRef;
         this.cacheKey = createCacheKey(config);
@@ -130,8 +133,8 @@ class M3UEPGAddon {
         }
         if (cached) {
             this.channels = cached.channels || [];
-            this.movies = cached.movies || [];
-            this.series = cached.series || [];
+            this.movies = LIVE_ONLY ? [] : (cached.movies || []);
+            this.series = LIVE_ONLY ? [] : (cached.series || []);
             this.epgData = cached.epgData || {};
             this.lastUpdate = cached.lastUpdate || 0;
             // Direct series episodes index is not persisted; rebuild on next fetch
@@ -404,6 +407,12 @@ class M3UEPGAddon {
             const start = Date.now();
             const providerModule = require(`./src/js/providers/${this.providerName}Provider.js`);
             await providerModule.fetchData(this);
+            if (LIVE_ONLY) {
+                this.movies = [];
+                this.series = [];
+                this.seriesInfoCache.clear();
+                this.directSeriesEpisodeIndex.clear();
+            }
             this.lastUpdate = Date.now();
             if (CACHE_ENABLED) await this.saveToCache();
             this.buildGenresInManifest();
@@ -646,6 +655,11 @@ async function createAddon(config) {
             configurationRequired: false
         }
     };
+
+    if (LIVE_ONLY) {
+        manifest.types = ['tv'];
+        manifest.catalogs = manifest.catalogs.filter(c => c.id === 'iptv_channels');
+    }
 
     config.instanceId = config.instanceId ||
         (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
