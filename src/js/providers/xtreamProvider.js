@@ -24,7 +24,9 @@ async function fetchData(addonInstance) {
   if (config.includeSeries !== false) addonInstance.series = [];
   addonInstance.epgData = {};
 
-  if (xtreamUseM3U) {
+  const liveOnly = !!addonInstance.liveOnly;
+
+  if (xtreamUseM3U && !liveOnly) {
     // M3U plus mode (series heuristic limited)
     const url =
       `${xtreamUrl}/get.php?username=${encodeURIComponent(xtreamUsername)}` +
@@ -73,19 +75,22 @@ async function fetchData(addonInstance) {
     // Fetch streams + category lists in parallel to map category_id -> category_name
     const [liveResp, vodResp, liveCatsResp, vodCatsResp] = await Promise.all([
       fetch(`${base}&action=get_live_streams`, { timeout: 30000 }),
-      fetch(`${base}&action=get_vod_streams`, { timeout: 30000 }),
+      liveOnly ? null : fetch(`${base}&action=get_vod_streams`, { timeout: 30000 }),
       fetch(`${base}&action=get_live_categories`, { timeout: 20000 }).catch(
         () => null,
       ),
-      fetch(`${base}&action=get_vod_categories`, { timeout: 20000 }).catch(
-        () => null,
-      ),
+      liveOnly
+        ? null
+        : fetch(`${base}&action=get_vod_categories`, { timeout: 20000 }).catch(
+            () => null,
+          ),
     ]);
 
     if (!liveResp.ok) throw new Error("Xtream live streams fetch failed");
-    if (!vodResp.ok) throw new Error("Xtream VOD streams fetch failed");
+    if (!liveOnly && !vodResp.ok)
+      throw new Error("Xtream VOD streams fetch failed");
     const live = await liveResp.json();
-    const vod = await vodResp.json();
+    const vod = liveOnly ? [] : await vodResp.json();
 
     let liveCatMap = {};
     let vodCatMap = {};
@@ -123,7 +128,7 @@ async function fetchData(addonInstance) {
         id: `iptv_live_${s.stream_id}`,
         name: s.name,
         type: "tv",
-        url: `${xtreamUrl}/live/${xtreamUsername}/${xtreamPassword}/${s.stream_id}.m3u8`,
+        url: `${xtreamUrl}/live/${xtreamUsername}/${xtreamPassword}/${s.stream_id}.${xtreamOutput || "m3u8"}`,
         logo: s.stream_icon,
         category: cat,
         epg_channel_id: s.epg_channel_id,
@@ -154,7 +159,7 @@ async function fetchData(addonInstance) {
       };
     });
 
-    if (config.includeSeries !== false) {
+    if (config.includeSeries !== false && !liveOnly) {
       try {
         const [seriesResp, seriesCatsResp] = await Promise.all([
           fetch(`${base}&action=get_series`, { timeout: 35000 }),
