@@ -92,7 +92,7 @@ class M3UEPGAddon {
         this.config = config;
         this.manifestRef = manifestRef;
         this.cacheKey = createCacheKey(config);
-        this.updateInterval = 3600000;
+        this.updateInterval = parseInt(process.env.UPDATE_INTERVAL_MS || '3600000', 10);
         this.channels = []; // live TV
         this.movies = [];   // VOD movies
         this.series = [];   // Series (shows)
