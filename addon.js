@@ -29,6 +29,7 @@ const ADDON_ID = "org.stremio.m3u-epg-addon";
 
 const DEBUG_ENV = (process.env.DEBUG_MODE || '').toLowerCase() === 'true';
 // Live-TV-only mode (default ON). Set LIVE_ONLY=false in env to bring VOD/series back.
+const PPV_PAGE_SIZE = parseInt(process.env.PPV_PAGE_SIZE || '5000', 10); // PPV catalog returns everything in one response
 const PPV_REFRESH_MS = parseInt(process.env.PPV_REFRESH_MS || '20000', 10); // min gap between PPV refreshes
 const LIVE_ONLY = (process.env.LIVE_ONLY || 'true').toLowerCase() !== 'false';
 function makeLogger(cfgDebug) {
@@ -96,6 +97,7 @@ class M3UEPGAddon {
         this.updateInterval = parseInt(process.env.UPDATE_INTERVAL_MS || '3600000', 10);
         this.channels = []; // live TV (static, cached in Redis; PPV excluded)
         this.ppvChannels = []; // PPV events (dynamic, never cached in Redis)
+        this.ppvCategories = []; // PPV category names (small, cached) -> genres of PPV catalog
         this.movies = [];   // VOD movies
         this.series = [];   // Series (shows)
         this.seriesInfoCache = new Map(); // seriesId -> { videos: [...], fetchedAt }
@@ -135,6 +137,7 @@ class M3UEPGAddon {
         }
         if (cached) {
             this.channels = (cached.channels || []).filter(c => !c.isPPV); // never keep PPV from cache
+            this.ppvCategories = cached.ppvCategories || [];
             this.movies = LIVE_ONLY ? [] : (cached.movies || []);
             this.series = LIVE_ONLY ? [] : (cached.series || []);
             this.epgData = cached.epgData || {};
@@ -154,6 +157,7 @@ class M3UEPGAddon {
         const cacheKey = 'addon:data:' + this.cacheKey;
         const entry = {
             channels: this.channels,
+            ppvCategories: this.ppvCategories,
             movies: this.movies,
             series: this.series,
             epgData: this.epgData,
@@ -167,6 +171,7 @@ class M3UEPGAddon {
     buildGenresInManifest() {
         if (!this.manifestRef) return;
         const tvCatalog = this.manifestRef.catalogs.find(c => c.id === 'iptv_channels');
+        const ppvCatalog = this.manifestRef.catalogs.find(c => c.id === 'iptv_ppv');
         const movieCatalog = this.manifestRef.catalogs.find(c => c.id === 'iptv_movies');
         const seriesCatalog = this.manifestRef.catalogs.find(c => c.id === 'iptv_series');
 
@@ -187,6 +192,12 @@ class M3UEPGAddon {
             ].sort((a, b) => a.localeCompare(b));
             if (!groups.includes('All Channels')) groups.unshift('All Channels');
             setGenresOnCatalog(tvCatalog, groups);
+        }
+
+        if (ppvCatalog) {
+            const ppvGroups = [...new Set((this.ppvCategories || []).map(s => String(s).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+            if (ppvGroups.length) ppvGroups.unshift('All PPV');
+            setGenresOnCatalog(ppvCatalog, ppvGroups);
         }
 
         if (movieCatalog) {
@@ -671,7 +682,8 @@ async function createAddon(config) {
                 type: 'tv',
                 id: 'iptv_ppv',
                 name: 'PPV Events',
-                extra: [{ name: 'search' }, { name: 'skip' }]
+                extra: [{ name: 'genre' }, { name: 'search' }, { name: 'skip' }],
+                genres: []
             },
             {
                 type: 'movie',
@@ -742,7 +754,8 @@ async function createAddon(config) {
                 let items = [];
                 if (args.type === 'tv' && args.id === 'iptv_ppv') {
                     await addonInstance.refreshPPV();
-                    items = addonInstance.ppvChannels;
+                    items = [...addonInstance.ppvChannels].sort((a, b) => String(a.category).localeCompare(String(b.category)) || String(a.name).localeCompare(String(b.name)));
+                    console.log(`[PPV] serving ${items.length} PPV channels`);
                 } else if (args.type === 'tv' && args.id === 'iptv_channels') {
                     items = addonInstance.channels;
                 } else if (args.type === 'movie' && args.id === 'iptv_movies') {
@@ -756,10 +769,10 @@ async function createAddon(config) {
                 let filtered = items;
                 
                 // If specific genre selected
-                if (extra.genre && extra.genre !== 'All Channels') {
+                if (extra.genre && extra.genre !== 'All Channels' && extra.genre !== 'All PPV') {
                     filtered = filtered.filter(i => {
                         const cat = i.category || i.attributes?.['group-title'];
-                        return cat === extra.genre;
+                        return String(cat || '').trim() === extra.genre;
                     });
                 }
                 
@@ -771,7 +784,8 @@ async function createAddon(config) {
                 
                 // Pagination / Skip
                 const skip = extra.skip ? parseInt(extra.skip) : 0;
-                const metas = filtered.slice(skip, skip + 100).map(i => addonInstance.generateMetaPreview(i));
+                const pageSize = args.id === 'iptv_ppv' ? PPV_PAGE_SIZE : 100;
+                const metas = filtered.slice(skip, skip + pageSize).map(i => addonInstance.generateMetaPreview(i));
                 
                 if (addonInstance.config.debug) {
                     console.log('[DEBUG] Catalog handler', {
