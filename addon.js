@@ -395,7 +395,11 @@ class M3UEPGAddon {
 
     // Refresh only PPV channels (cheap); static TV list stays cached.
     async refreshPPV() {
-        if (this.providerName !== 'xtream') return;
+        console.log('[PPV] catalog requested');
+        if (this.providerName !== 'xtream') {
+            console.log('[PPV] skipped: provider is', this.providerName);
+            return;
+        }
         const now = Date.now();
         if (this._ppvInFlight) return this._ppvInFlight;
         if (this._ppvLast && now - this._ppvLast < PPV_REFRESH_MS) return;
@@ -404,7 +408,7 @@ class M3UEPGAddon {
                 const mod = require('./src/js/providers/xtreamProvider.js');
                 const fresh = await Promise.race([
                     mod.refreshPPV(this),
-                    new Promise(r => setTimeout(() => r(null), 8000))
+                    new Promise(r => setTimeout(() => { console.log('[PPV] timed out after 25s, keeping previous list'); r(null); }, 25000))
                 ]);
                 if (Array.isArray(fresh)) {
                     this.ppvChannels = fresh;
