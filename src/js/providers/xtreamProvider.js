@@ -379,15 +379,29 @@ function cryptoHash(text) {
 async function refreshPPV(addonInstance) {
   const { xtreamUrl, xtreamUsername, xtreamPassword, xtreamOutput } =
     addonInstance.config;
-  if (!ppvRe || !xtreamUrl || !xtreamUsername || !xtreamPassword) return null;
+  if (!ppvRe) {
+    console.log("[PPV] disabled: no PPV_KEYWORD");
+    return null;
+  }
+  if (!xtreamUrl || !xtreamUsername || !xtreamPassword) {
+    console.log("[PPV] skipped: Xtream credentials missing in config");
+    return null;
+  }
   const base = `${xtreamUrl}/player_api.php?username=${encodeURIComponent(xtreamUsername)}&password=${encodeURIComponent(xtreamPassword)}`;
   try {
+    const t0 = Date.now();
     const catsResp = await fetch(`${base}&action=get_live_categories`, {
-      timeout: 10000,
+      timeout: 15000,
     });
-    if (!catsResp.ok) return null;
+    if (!catsResp.ok) {
+      console.log(`[PPV] categories request failed: HTTP ${catsResp.status}`);
+      return null;
+    }
     const cats = await catsResp.json();
-    if (!Array.isArray(cats)) return null;
+    if (!Array.isArray(cats)) {
+      console.log("[PPV] categories response was not a list");
+      return null;
+    }
     const dropRe = wordRe(parseList(process.env.EXCLUDE_CATEGORIES));
     const ppvCats = cats.filter(
       (c) =>
@@ -396,33 +410,58 @@ async function refreshPPV(addonInstance) {
         isPPVCat(c.category_name) &&
         !(dropRe && dropRe.test(String(c.category_name))),
     );
+    console.log(
+      `[PPV] ${cats.length} categories, ${ppvCats.length} PPV categories after exclude`,
+    );
+    const results = await Promise.all(
+      ppvCats.map(async (c) => {
+        try {
+          const r = await fetch(
+            `${base}&action=get_live_streams&category_id=${encodeURIComponent(c.category_id)}`,
+            { timeout: 20000 },
+          );
+          if (!r.ok) {
+            console.log(`[PPV] ${c.category_name}: HTTP ${r.status}`);
+            return null;
+          }
+          const arr = await r.json();
+          return Array.isArray(arr) ? { c, arr } : null;
+        } catch (e) {
+          console.log(`[PPV] ${c.category_name}: ${e.message}`);
+          return null;
+        }
+      }),
+    );
     const out = [];
-    for (const c of ppvCats) {
-      const r = await fetch(
-        `${base}&action=get_live_streams&category_id=${encodeURIComponent(c.category_id)}`,
-        { timeout: 15000 },
-      );
-      if (!r.ok) return null;
-      const arr = await r.json();
-      if (!Array.isArray(arr)) return null;
-      for (const s of arr) {
+    let failed = 0;
+    for (const res of results) {
+      if (!res) {
+        failed++;
+        continue;
+      }
+      for (const s of res.arr) {
         out.push({
           id: `iptv_live_${s.stream_id}`,
           name: s.name,
           type: "tv",
           url: `${xtreamUrl}/live/${xtreamUsername}/${xtreamPassword}/${s.stream_id}.${xtreamOutput || "m3u8"}`,
           logo: s.stream_icon,
-          category: c.category_name,
+          category: res.c.category_name,
           epg_channel_id: s.epg_channel_id,
           isPPV: true,
           attributes: {
             "tvg-logo": s.stream_icon,
             "tvg-id": s.epg_channel_id,
-            "group-title": c.category_name,
+            "group-title": res.c.category_name,
           },
         });
       }
     }
+    console.log(
+      `[PPV] fetched ${out.length} channels from ${ppvCats.length - failed}/${ppvCats.length} categories in ${Date.now() - t0}ms`,
+    );
+    // If every category failed, report failure so the old list is kept
+    if (ppvCats.length > 0 && failed === ppvCats.length) return null;
     return out;
   } catch (e) {
     console.log("[PPV] refresh failed:", e.message);
