@@ -5,6 +5,20 @@
 // episodes are transformed into Stremio 'videos' (season/episode).
 const fetch = require("node-fetch");
 
+// ---- PPV support -------------------------------------------------------
+// PPV categories = category name containing PPV_KEYWORD(S) as a whole word.
+// They always bypass KEEP_CATEGORIES (EXCLUDE_CATEGORIES still applies).
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const parseList = (v) =>
+  (v || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const wordRe = (list) =>
+  list.length
+    ? new RegExp("(^|[^a-z0-9])(" + list.map(escRe).join("|") + ")([^a-z0-9]|$)", "i")
+    : null;
+const ppvList = parseList(process.env.PPV_KEYWORD || "ppv");
+const ppvRe = wordRe(ppvList);
+const isPPVCat = (cat) => !!ppvRe && ppvRe.test(String(cat || ""));
+
 async function fetchData(addonInstance) {
   const { config } = addonInstance;
   const {
@@ -231,7 +245,7 @@ async function fetchData(addonInstance) {
       const cat = String(c.category || "");
       allCats.add(cat);
       if (dropRe && dropRe.test(cat)) return false;
-      if (keepRe && !keepRe.test(cat)) return false;
+      if (keepRe && !keepRe.test(cat) && !isPPVCat(cat)) return false;
       keptCats.add(cat);
       return true;
     });
@@ -243,6 +257,12 @@ async function fetchData(addonInstance) {
       "[FILTER] dropped categories:",
       [...allCats].filter((x) => !keptCats.has(x)).join(" ; ").slice(0, 3000),
     );
+  }
+
+  for (const c of addonInstance.channels) c.isPPV = isPPVCat(c.category);
+  if (ppvRe) {
+    const n = addonInstance.channels.filter((c) => c.isPPV).length;
+    console.log(`[PPV] ${n} PPV channels in full load`);
   }
 
   // EPG handling:
@@ -350,7 +370,64 @@ function cryptoHash(text) {
     .slice(0, 12);
 }
 
+// Fetch ONLY the PPV categories' streams (tiny requests, no 7 MB list).
+// Returns an array of channels (possibly empty) or null on failure.
+async function refreshPPV(addonInstance) {
+  const { xtreamUrl, xtreamUsername, xtreamPassword, xtreamOutput } =
+    addonInstance.config;
+  if (!ppvRe || !xtreamUrl || !xtreamUsername || !xtreamPassword) return null;
+  const base = `${xtreamUrl}/player_api.php?username=${encodeURIComponent(xtreamUsername)}&password=${encodeURIComponent(xtreamPassword)}`;
+  try {
+    const catsResp = await fetch(`${base}&action=get_live_categories`, {
+      timeout: 10000,
+    });
+    if (!catsResp.ok) return null;
+    const cats = await catsResp.json();
+    if (!Array.isArray(cats)) return null;
+    const dropRe = wordRe(parseList(process.env.EXCLUDE_CATEGORIES));
+    const ppvCats = cats.filter(
+      (c) =>
+        c &&
+        c.category_id &&
+        isPPVCat(c.category_name) &&
+        !(dropRe && dropRe.test(String(c.category_name))),
+    );
+    const out = [];
+    for (const c of ppvCats) {
+      const r = await fetch(
+        `${base}&action=get_live_streams&category_id=${encodeURIComponent(c.category_id)}`,
+        { timeout: 15000 },
+      );
+      if (!r.ok) return null;
+      const arr = await r.json();
+      if (!Array.isArray(arr)) return null;
+      for (const s of arr) {
+        out.push({
+          id: `iptv_live_${s.stream_id}`,
+          name: s.name,
+          type: "tv",
+          url: `${xtreamUrl}/live/${xtreamUsername}/${xtreamPassword}/${s.stream_id}.${xtreamOutput || "m3u8"}`,
+          logo: s.stream_icon,
+          category: c.category_name,
+          epg_channel_id: s.epg_channel_id,
+          isPPV: true,
+          attributes: {
+            "tvg-logo": s.stream_icon,
+            "tvg-id": s.epg_channel_id,
+            "group-title": c.category_name,
+          },
+        });
+      }
+    }
+    return out;
+  } catch (e) {
+    console.log("[PPV] refresh failed:", e.message);
+    return null;
+  }
+}
+
 module.exports = {
+  refreshPPV,
   fetchData,
   fetchSeriesInfo,
 };
