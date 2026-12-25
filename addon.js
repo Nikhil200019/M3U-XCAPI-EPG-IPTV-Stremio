@@ -405,7 +405,7 @@ class M3UEPGAddon {
     }
 
     // Refresh only PPV channels (cheap); static TV list stays cached.
-    async refreshPPV() {
+    async refreshPPV(force = false) {
         console.log('[PPV] catalog requested');
         if (this.providerName !== 'xtream') {
             console.log('[PPV] skipped: provider is', this.providerName);
@@ -413,7 +413,7 @@ class M3UEPGAddon {
         }
         const now = Date.now();
         if (this._ppvInFlight) return this._ppvInFlight;
-        if (this._ppvLast && now - this._ppvLast < PPV_REFRESH_MS) return;
+        if (!force && this._ppvLast && now - this._ppvLast < PPV_REFRESH_MS) return;
         this._ppvInFlight = (async () => {
             try {
                 const mod = require('./src/js/providers/xtreamProvider.js');
@@ -738,6 +738,11 @@ async function createAddon(config) {
             }
         } catch (e) {
             console.error('[ADDON] Initial update failed:', e);
+        }
+        // PPV genres must exist before the manifest is built; if the cache had none, fetch them now (small request)
+        if (!addonInstance.ppvCategories.length) {
+            try { await addonInstance.refreshPPV(true); } catch (e) { console.log('[PPV] startup category fetch failed:', e.message); }
+            console.log(`[PPV] genres for manifest: ${addonInstance.ppvCategories.length}`);
         }
         addonInstance.buildGenresInManifest();
         
