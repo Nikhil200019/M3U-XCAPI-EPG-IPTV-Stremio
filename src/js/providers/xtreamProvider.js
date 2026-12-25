@@ -261,8 +261,12 @@ async function fetchData(addonInstance) {
 
   for (const c of addonInstance.channels) c.isPPV = isPPVCat(c.category);
   if (ppvRe) {
-    const n = addonInstance.channels.filter((c) => c.isPPV).length;
-    console.log(`[PPV] ${n} PPV channels in full load`);
+    // PPV is dynamic: keep it OUT of the cached static list (and out of Redis).
+    addonInstance.ppvChannels = addonInstance.channels.filter((c) => c.isPPV);
+    addonInstance.channels = addonInstance.channels.filter((c) => !c.isPPV);
+    console.log(
+      `[PPV] split: ${addonInstance.channels.length} static TV, ${addonInstance.ppvChannels.length} PPV (PPV not cached)`,
+    );
   }
 
   // EPG handling:
