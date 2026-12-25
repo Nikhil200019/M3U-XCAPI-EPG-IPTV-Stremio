@@ -29,6 +29,7 @@ const ADDON_ID = "org.stremio.m3u-epg-addon";
 
 const DEBUG_ENV = (process.env.DEBUG_MODE || '').toLowerCase() === 'true';
 // Live-TV-only mode (default ON). Set LIVE_ONLY=false in env to bring VOD/series back.
+const PPV_REFRESH_MS = parseInt(process.env.PPV_REFRESH_MS || '20000', 10); // min gap between PPV refreshes
 const LIVE_ONLY = (process.env.LIVE_ONLY || 'true').toLowerCase() !== 'false';
 function makeLogger(cfgDebug) {
     const enabled = !!cfgDebug || DEBUG_ENV;
@@ -391,6 +392,34 @@ class M3UEPGAddon {
         return empty;
     }
 
+    // Refresh only PPV channels (cheap); static TV list stays cached.
+    async refreshPPV() {
+        if (this.providerName !== 'xtream') return;
+        const now = Date.now();
+        if (this._ppvInFlight) return this._ppvInFlight;
+        if (this._ppvLast && now - this._ppvLast < PPV_REFRESH_MS) return;
+        this._ppvInFlight = (async () => {
+            try {
+                const mod = require('./src/js/providers/xtreamProvider.js');
+                const fresh = await Promise.race([
+                    mod.refreshPPV(this),
+                    new Promise(r => setTimeout(() => r(null), 8000))
+                ]);
+                if (Array.isArray(fresh)) {
+                    const base = this.channels.filter(c => !c.isPPV);
+                    this.channels = base.concat(fresh);
+                    this._ppvLast = Date.now();
+                    console.log(`[PPV] refreshed: ${fresh.length} PPV channels`);
+                }
+            } catch (e) {
+                console.log('[PPV] refresh error:', e.message);
+            } finally {
+                this._ppvInFlight = null;
+            }
+        })();
+        return this._ppvInFlight;
+    }
+
     async updateData(force = false) {
         const now = Date.now();
         if (!force && CACHE_ENABLED) {
@@ -702,6 +731,7 @@ async function createAddon(config) {
 
                 let items = [];
                 if (args.type === 'tv' && args.id === 'iptv_channels') {
+                    await addonInstance.refreshPPV();
                     items = addonInstance.channels;
                 } else if (args.type === 'movie' && args.id === 'iptv_movies') {
                     items = addonInstance.movies;
@@ -743,7 +773,7 @@ async function createAddon(config) {
                         ms: Date.now() - start
                     });
                 }
-                return { metas };
+                return args.type === 'tv' ? { metas, cacheMaxAge: 0 } : { metas };
             } catch (e) {
                 console.error('[CATALOG] Error', e);
                 return { metas: [] };
