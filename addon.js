@@ -94,7 +94,8 @@ class M3UEPGAddon {
         this.manifestRef = manifestRef;
         this.cacheKey = createCacheKey(config);
         this.updateInterval = parseInt(process.env.UPDATE_INTERVAL_MS || '3600000', 10);
-        this.channels = []; // live TV
+        this.channels = []; // live TV (static, cached in Redis; PPV excluded)
+        this.ppvChannels = []; // PPV events (dynamic, never cached in Redis)
         this.movies = [];   // VOD movies
         this.series = [];   // Series (shows)
         this.seriesInfoCache = new Map(); // seriesId -> { videos: [...], fetchedAt }
@@ -133,7 +134,7 @@ class M3UEPGAddon {
             if (cached) dataCache.set(cacheKey, cached);
         }
         if (cached) {
-            this.channels = cached.channels || [];
+            this.channels = (cached.channels || []).filter(c => !c.isPPV); // never keep PPV from cache
             this.movies = LIVE_ONLY ? [] : (cached.movies || []);
             this.series = LIVE_ONLY ? [] : (cached.series || []);
             this.epgData = cached.epgData || {};
@@ -406,8 +407,7 @@ class M3UEPGAddon {
                     new Promise(r => setTimeout(() => r(null), 8000))
                 ]);
                 if (Array.isArray(fresh)) {
-                    const base = this.channels.filter(c => !c.isPPV);
-                    this.channels = base.concat(fresh);
+                    this.ppvChannels = fresh;
                     this._ppvLast = Date.now();
                     console.log(`[PPV] refreshed: ${fresh.length} PPV channels`);
                 }
@@ -512,7 +512,7 @@ class M3UEPGAddon {
                 behaviorHints: { notWebReady: true }
             };
         }
-        const all = [...this.channels, ...this.movies];
+        const all = [...this.channels, ...this.ppvChannels, ...this.movies];
         const item = all.find(i => i.id === id);
         if (!item) return null;
         return {
@@ -595,7 +595,7 @@ class M3UEPGAddon {
     }
 
     getDetailedMeta(id) {
-        const all = [...this.channels, ...this.movies];
+        const all = [...this.channels, ...this.ppvChannels, ...this.movies];
         const item = all.find(i => i.id === id);
         if (!item) return null;
         if (item.type === 'tv') {
@@ -664,6 +664,12 @@ async function createAddon(config) {
                 genres: []
             },
             {
+                type: 'tv',
+                id: 'iptv_ppv',
+                name: 'PPV Events',
+                extra: [{ name: 'search' }, { name: 'skip' }]
+            },
+            {
                 type: 'movie',
                 id: 'iptv_movies',
                 name: 'IPTV Movies',
@@ -687,7 +693,7 @@ async function createAddon(config) {
 
     if (LIVE_ONLY) {
         manifest.types = ['tv'];
-        manifest.catalogs = manifest.catalogs.filter(c => c.id === 'iptv_channels');
+        manifest.catalogs = manifest.catalogs.filter(c => c.id === 'iptv_channels' || c.id === 'iptv_ppv');
     }
 
     config.instanceId = config.instanceId ||
@@ -730,8 +736,10 @@ async function createAddon(config) {
                 addonInstance.updateData().catch(() => { });
 
                 let items = [];
-                if (args.type === 'tv' && args.id === 'iptv_channels') {
+                if (args.type === 'tv' && args.id === 'iptv_ppv') {
                     await addonInstance.refreshPPV();
+                    items = addonInstance.ppvChannels;
+                } else if (args.type === 'tv' && args.id === 'iptv_channels') {
                     items = addonInstance.channels;
                 } else if (args.type === 'movie' && args.id === 'iptv_movies') {
                     items = addonInstance.movies;
@@ -773,7 +781,7 @@ async function createAddon(config) {
                         ms: Date.now() - start
                     });
                 }
-                return args.type === 'tv' ? { metas, cacheMaxAge: 0 } : { metas };
+                return args.id === 'iptv_ppv' ? { metas, cacheMaxAge: 0 } : { metas };
             } catch (e) {
                 console.error('[CATALOG] Error', e);
                 return { metas: [] };
