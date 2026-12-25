@@ -418,6 +418,7 @@ async function refreshPPV(addonInstance) {
         isPPVCat(c.category_name) &&
         !(dropRe && dropRe.test(String(c.category_name))),
     );
+    addonInstance.ppvCategories = [...new Set(ppvCats.map((c) => String(c.category_name).trim()))];
     console.log(
       `[PPV] ${cats.length} categories, ${ppvCats.length} PPV categories after exclude`,
     );
