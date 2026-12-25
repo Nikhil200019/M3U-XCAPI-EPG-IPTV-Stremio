@@ -107,6 +107,7 @@ async function fetchData(addonInstance) {
     const vod = liveOnly ? [] : await vodResp.json();
 
     let liveCatMap = {};
+    addonInstance._liveCatNames = null;
     let vodCatMap = {};
     try {
       if (liveCatsResp && liveCatsResp.ok) {
@@ -121,6 +122,7 @@ async function fetchData(addonInstance) {
     } catch {
       /* ignore */
     }
+    addonInstance._liveCatNames = Object.values(liveCatMap);
     try {
       if (vodCatsResp && vodCatsResp.ok) {
         const arr = await vodCatsResp.json();
@@ -263,6 +265,12 @@ async function fetchData(addonInstance) {
   if (ppvRe) {
     // PPV is dynamic: keep it OUT of the cached static list (and out of Redis).
     addonInstance.ppvChannels = addonInstance.channels.filter((c) => c.isPPV);
+    // PPV genre list = all PPV category names (even ones with no events now)
+    const dropRe2 = wordRe(parseList(process.env.EXCLUDE_CATEGORIES));
+    const names = (addonInstance._liveCatNames || addonInstance.ppvChannels.map((c) => c.category))
+      .map((n) => String(n || "").trim())
+      .filter((n) => n && isPPVCat(n) && !(dropRe2 && dropRe2.test(n)));
+    addonInstance.ppvCategories = [...new Set(names)];
     addonInstance.channels = addonInstance.channels.filter((c) => !c.isPPV);
     console.log(
       `[PPV] split: ${addonInstance.channels.length} static TV, ${addonInstance.ppvChannels.length} PPV (PPV not cached)`,
@@ -469,7 +477,36 @@ async function refreshPPV(addonInstance) {
   }
 }
 
+// Just the PPV category names (one small request) - used for the PPV genre dropdown.
+async function fetchPPVCategories(addonInstance) {
+  const { xtreamUrl, xtreamUsername, xtreamPassword } = addonInstance.config;
+  if (!ppvRe || !xtreamUrl || !xtreamUsername || !xtreamPassword) return null;
+  try {
+    const r = await fetch(
+      `${xtreamUrl}/player_api.php?username=${encodeURIComponent(xtreamUsername)}&password=${encodeURIComponent(xtreamPassword)}&action=get_live_categories`,
+      { timeout: 15000 },
+    );
+    if (!r.ok) return null;
+    const cats = await r.json();
+    if (!Array.isArray(cats)) return null;
+    const dropRe = wordRe(parseList(process.env.EXCLUDE_CATEGORIES));
+    return cats
+      .filter(
+        (c) =>
+          c &&
+          c.category_name &&
+          isPPVCat(c.category_name) &&
+          !(dropRe && dropRe.test(String(c.category_name))),
+      )
+      .map((c) => String(c.category_name).trim());
+  } catch (e) {
+    console.log("[PPV] category list failed:", e.message);
+    return null;
+  }
+}
+
 module.exports = {
+  fetchPPVCategories,
   refreshPPV,
   fetchData,
   fetchSeriesInfo,
