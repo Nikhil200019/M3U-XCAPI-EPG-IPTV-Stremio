@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stalker portal setup</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--card:#f3f4f6;--bd:#d1d5db;--ac:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e8eaed;--card:#1b2027;--bd:#323a45;--ac:#6ea8fe}}
+body{background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
+label{display:block;margin:1rem 0 .3rem;font-weight:600}
+input{width:100%;box-sizing:border-box;padding:.6rem;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--fg)}
+button{margin-top:1rem;padding:.6rem 1rem;border:0;border-radius:8px;background:var(--ac);color:#fff;font-weight:600;cursor:pointer}
+.out{margin-top:1.5rem;padding:1rem;border:1px solid var(--bd);border-radius:8px;background:var(--card);word-break:break-all;display:none}
+small{opacity:.7}
+</style></head><body>
+<h1>Stalker portal setup</h1>
+<p><small>Generates your install link. The portal URL and MAC are stored inside the link, so keep it private.</small></p>
+<label for="u">Portal URL</label>
+<input id="u" placeholder="http://host:80/c/" autocomplete="off">
+<label for="m">MAC address</label>
+<input id="m" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off">
+<button id="go" type="button">Generate link</button>
+<div class="out" id="out">
+<p><strong>Manifest URL</strong><br><span id="man"></span></p>
+<p><a id="st" href="#">Open in Stremio</a></p>
+</div>
+<script>
+function b64url(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+document.getElementById('go').onclick=function(){
+  var u=document.getElementById('u').value.trim();
+  var m=document.getElementById('m').value.trim().toUpperCase();
+  if(!/^https?:\/\//i.test(u)){alert('Portal URL must start with http:// or https://');return}
+  if(!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m)){alert('MAC must look like AA:BB:CC:DD:EE:FF');return}
+  var cfg={provider:'stalker',stalkerUrl:u,stalkerMac:m,enableEpg:false,instanceId:(crypto.randomUUID?crypto.randomUUID():String(Date.now()))};
+  var t=b64url(JSON.stringify(cfg));
+  var man=location.origin+'/'+t+'/manifest.json';
+  document.getElementById('man').textContent=man;
+  document.getElementById('st').href='stremio://'+location.host+'/'+t+'/manifest.json';
+  document.getElementById('out').style.display='block';
+};
+</script></body></html>
