@@ -507,6 +507,7 @@ async function fetchPPVCategories(addonInstance) {
 }
 
 module.exports = {
+  helpers: { wordRe, parseList, isPPVCat, ppvRe },
   fetchPPVCategories,
   refreshPPV,
   fetchData,
