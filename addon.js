@@ -137,6 +137,10 @@ class M3UEPGAddon {
             cached = await redisGetJSON(cacheKey);
             if (cached) dataCache.set(cacheKey, cached);
         }
+        if (cached && !(cached.channels || []).length) {
+            console.log('[CACHE] ignoring cached list with 0 channels, will fetch again');
+            cached = null;
+        }
         if (cached) {
             this.channels = (cached.channels || []).filter(c => !c.isPPV); // never keep PPV from cache
             this.ppvCategories = cached.ppvCategories || [];
@@ -155,6 +159,10 @@ class M3UEPGAddon {
     }
 
     async saveToCache() {
+        if (!this.channels.length && !this.ppvChannels.length) {
+            console.log('[CACHE] not saving an empty channel list');
+            return;
+        }
         if (!CACHE_ENABLED) return;
         const cacheKey = 'addon:data:' + this.cacheKey;
         const entry = {
