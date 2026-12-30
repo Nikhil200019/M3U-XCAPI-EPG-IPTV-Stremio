@@ -76,6 +76,8 @@ function createCacheKey(config) {
         enableEpg: !!config.enableEpg,
         xtreamUrl: config.xtreamUrl,
         xtreamUsername: config.xtreamUsername,
+        stalkerUrl: config.stalkerUrl,
+        stalkerMac: config.stalkerMac,
         xtreamUseM3U: !!config.xtreamUseM3U,
         xtreamOutput: config.xtreamOutput,
         epgOffsetHours: config.epgOffsetHours,
@@ -89,7 +91,7 @@ class M3UEPGAddon {
         if (!config.provider) {
             config.provider = config.useXtream ? 'xtream' : 'direct';
         }
-        this.providerName = config.provider === 'xtream' ? 'xtream' : 'direct';
+        this.providerName = ['xtream', 'stalker'].includes(config.provider) ? config.provider : 'direct';
         this.liveOnly = LIVE_ONLY; // providers should skip VOD/series fetches when true
         this.config = config;
         this.manifestRef = manifestRef;
@@ -407,7 +409,7 @@ class M3UEPGAddon {
     // Refresh only PPV channels (cheap); static TV list stays cached.
     async refreshPPV(force = false) {
         console.log('[PPV] catalog requested');
-        if (this.providerName !== 'xtream') {
+        if (!['xtream', 'stalker'].includes(this.providerName)) {
             console.log('[PPV] skipped: provider is', this.providerName);
             return;
         }
@@ -416,7 +418,7 @@ class M3UEPGAddon {
         if (!force && this._ppvLast && now - this._ppvLast < PPV_REFRESH_MS) return;
         this._ppvInFlight = (async () => {
             try {
-                const mod = require('./src/js/providers/xtreamProvider.js');
+                const mod = require(`./src/js/providers/${this.providerName}Provider.js`);
                 const fresh = await Promise.race([
                     mod.refreshPPV(this),
                     new Promise(r => setTimeout(() => { console.log('[PPV] timed out after 25s, keeping previous list'); r(null); }, 25000))
@@ -514,6 +516,15 @@ class M3UEPGAddon {
                 : (item.attributes?.['group-title'] ? [item.attributes['group-title']] : ['Series']);
         }
         return meta;
+    }
+
+    // Stalker channels have no fixed URL: ask the portal for a fresh link at play time
+    async resolveStream(id, stream) {
+        if (this.providerName !== 'stalker' || !stream) return stream;
+        const item = [...this.channels, ...this.ppvChannels].find(i => i.id === id);
+        if (!item || !item.stalkerCmd) return stream;
+        const url = await require('./src/js/providers/stalkerProvider.js').resolveStream(this, item);
+        return url ? { ...stream, url } : null;
     }
 
     getStream(id) {
@@ -821,7 +832,8 @@ async function createAddon(config) {
                     }
                     return { streams: [stream] };
                 }
-                const stream = addonInstance.getStream(id);
+                let stream = addonInstance.getStream(id);
+                stream = await addonInstance.resolveStream(id, stream);
                 if (!stream) return { streams: [] };
                 if (addonInstance.config.debug) {
                     console.log('[DEBUG] Stream request', { id, url: stream.url });
