@@ -147,7 +147,7 @@ async function orderedList(addon, genreId) {
       `type=itv&action=get_ordered_list&genre=${encodeURIComponent(genreId)}&force_ch_link_check=&fav=0&sortby=number&hd=0&p=${page}`,
     );
     const js = j.js || {};
-    const data = Array.isArray(js.data) ? js.data : [];
+    const data = Array.isArray(js.data) ? js.data : Array.isArray(js) ? js : [];
     total = parseInt(js.total_items, 10) || data.length;
     if (!data.length) break;
     out.push(...data);
@@ -185,18 +185,28 @@ async function fetchData(addon) {
   addon.series = [];
   addon.epgData = {};
   const ses = await login(addon, true);
-  const genres = await getGenres(addon);
+  let genres = {};
+  try {
+    genres = await getGenres(addon);
+  } catch (e) {
+    console.log("[STALKER] get_genres failed:", e.message);
+  }
+  console.log(`[STALKER] ${Object.keys(genres).length} genres loaded`);
   let raw = [];
   try {
     const j = await call(addon, "type=itv&action=get_all_channels", 60000);
-    raw = j.js && Array.isArray(j.js.data) ? j.js.data : [];
+    raw = j.js && Array.isArray(j.js.data) ? j.js.data : Array.isArray(j.js) ? j.js : [];
     if (!raw.length) console.log("[STALKER] get_all_channels returned no channels. Response:", JSON.stringify(j).slice(0, 300));
   } catch (e) {
     console.log("[STALKER] get_all_channels failed:", e.message);
   }
   if (!raw.length) {
     console.log("[STALKER] falling back to paged get_ordered_list");
-    raw = await orderedList(addon, "*");
+    try {
+      raw = await orderedList(addon, "*");
+    } catch (e) {
+      console.log("[STALKER] get_ordered_list failed:", e.message);
+    }
   }
   console.log(`[STALKER] ${raw.length} channels, ${Object.keys(genres).length} genres`);
   if (!raw.length) {
