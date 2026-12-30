@@ -73,14 +73,36 @@ async function login(addon, force = false) {
       }
       const { sn, dev } = ids(mac);
       try {
-        await getJson(
+        const prof = await getJson(
           `${ep}?type=stb&action=get_profile&hd=1&num_banks=2&sn=${sn}&stb_type=MAG250&client_type=STB&video_out=hdmi&device_id=${dev}&device_id2=${dev}&signature=&auth_second_step=1&hw_version=1.7-BD-00&not_valid_token=0&api_signature=263&prehash=&JsHttpRequest=1-xml`,
           mac,
           token,
           15000,
         );
+        const p = (prof && prof.js) || {};
+        console.log(
+          "[STALKER] profile:",
+          JSON.stringify({
+            status: p.status,
+            blocked: p.blocked,
+            expire_billing_date: p.expire_billing_date,
+            end_date: p.end_date,
+            tariff_plan: p.tariff_plan_id,
+            keys: Object.keys(p).length,
+          }),
+        );
       } catch (e) {
         console.log("[STALKER] get_profile failed (continuing):", e.message);
+      }
+      try {
+        const info = await getJson(`${ep}?type=account_info&action=get_main_info&JsHttpRequest=1-xml`, mac, token, 10000);
+        const i = (info && info.js) || {};
+        console.log(
+          "[STALKER] account:",
+          JSON.stringify({ end_date: i.end_date, expire: i.expire_billing_date, phone: i.phone, status: i.status, tariff: i.tariff_plan }),
+        );
+      } catch (e) {
+        console.log("[STALKER] account info unavailable:", e.message);
       }
       addon._stalker = { ep, mac, token, origin, root, at: Date.now() };
       console.log("[STALKER] logged in via", ep);
@@ -168,6 +190,7 @@ async function fetchData(addon) {
   try {
     const j = await call(addon, "type=itv&action=get_all_channels", 60000);
     raw = j.js && Array.isArray(j.js.data) ? j.js.data : [];
+    if (!raw.length) console.log("[STALKER] get_all_channels returned no channels. Response:", JSON.stringify(j).slice(0, 300));
   } catch (e) {
     console.log("[STALKER] get_all_channels failed:", e.message);
   }
@@ -176,6 +199,9 @@ async function fetchData(addon) {
     raw = await orderedList(addon, "*");
   }
   console.log(`[STALKER] ${raw.length} channels, ${Object.keys(genres).length} genres`);
+  if (!raw.length) {
+    console.log("[STALKER] 0 channels from the portal itself (not the filter). Likely an expired/unsubscribed MAC or no live package assigned.");
+  }
   addon._liveCatNames = Object.values(genres);
   let channels = raw.filter((c) => c && c.id !== undefined && c.cmd).map((c) => mapChannel(ses, c, genres, false));
 
