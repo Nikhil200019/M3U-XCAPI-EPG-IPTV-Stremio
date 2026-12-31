@@ -29,6 +29,12 @@ const ADDON_ID = "org.stremio.m3u-epg-addon";
 
 const DEBUG_ENV = (process.env.DEBUG_MODE || '').toLowerCase() === 'true';
 // Live-TV-only mode (default ON). Set LIVE_ONLY=false in env to bring VOD/series back.
+// Whole-word exclude filter, re-applied to cached data so EXCLUDE_CATEGORIES edits work after a restart
+const EXCLUDE_WORDS = (process.env.EXCLUDE_CATEGORIES || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+const EXCLUDE_RE = EXCLUDE_WORDS.length
+    ? new RegExp('(^|[^a-z0-9])(' + EXCLUDE_WORDS.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')([^a-z0-9]|$)', 'i')
+    : null;
+const isExcludedCat = (c) => !!EXCLUDE_RE && EXCLUDE_RE.test(String(c || ''));
 const PPV_PAGE_SIZE = parseInt(process.env.PPV_PAGE_SIZE || '5000', 10); // PPV catalog returns everything in one response
 const PPV_REFRESH_MS = parseInt(process.env.PPV_REFRESH_MS || '20000', 10); // min gap between PPV refreshes
 const LIVE_ONLY = (process.env.LIVE_ONLY || 'true').toLowerCase() !== 'false';
@@ -142,8 +148,8 @@ class M3UEPGAddon {
             cached = null;
         }
         if (cached) {
-            this.channels = (cached.channels || []).filter(c => !c.isPPV); // never keep PPV from cache
-            this.ppvCategories = cached.ppvCategories || [];
+            this.channels = (cached.channels || []).filter(c => !c.isPPV && !isExcludedCat(c.category)); // never keep PPV from cache; honour current excludes
+            this.ppvCategories = (cached.ppvCategories || []).filter(c => !isExcludedCat(c));
             this.movies = LIVE_ONLY ? [] : (cached.movies || []);
             this.series = LIVE_ONLY ? [] : (cached.series || []);
             this.epgData = cached.epgData || {};
@@ -205,7 +211,7 @@ class M3UEPGAddon {
         }
 
         if (ppvCatalog) {
-            const ppvGroups = [...new Set((this.ppvCategories || []).map(s => String(s).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+            const ppvGroups = [...new Set((this.ppvCategories || []).map(s => String(s).trim()).filter(c => c && !isExcludedCat(c)))].sort((a, b) => a.localeCompare(b));
             if (ppvGroups.length) ppvGroups.unshift('All PPV');
             setGenresOnCatalog(ppvCatalog, ppvGroups);
         }
